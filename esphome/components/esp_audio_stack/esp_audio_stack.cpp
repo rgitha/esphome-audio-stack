@@ -168,7 +168,6 @@ void ESPAudioStack::set_output_boost_db(float db) {
   db = std::min(std::max(db, -24.0f), 24.0f);
   const float previous = this->output_boost_db_.exchange(db, std::memory_order_relaxed);
   if (previous != db) {
-    ESP_LOGD(TAG, "Output boost %.1f dB", db);
     this->update_hot_output_volume_();
   }
 }
@@ -204,6 +203,7 @@ void ESPAudioStack::update_hot_output_volume_() {
     }
   }
   this->hardware_master_effective_.store(hardware_master_effective, std::memory_order_relaxed);
+  const float codec_master = hardware_master_effective;
 #else
   const bool hardware_master = false;
   const float public_master = static_cast<float>(master_q31) / static_cast<float>(INT32_MAX);
@@ -212,6 +212,7 @@ void ESPAudioStack::update_hot_output_volume_() {
     const float boosted = static_cast<float>(combined_q31) / static_cast<float>(INT32_MAX) * std::pow(10.0f, boost_db / 20.0f);
     combined_q31 = boosted >= 1.0f ? INT32_MAX : static_cast<int32_t>(boosted * static_cast<float>(INT32_MAX));
   }
+  const float codec_master = 1.0f;
 #endif
   const float linear = static_cast<float>(combined_q31) / static_cast<float>(INT32_MAX);
   this->master_volume_public_.store(public_master, std::memory_order_relaxed);
@@ -222,11 +223,18 @@ void ESPAudioStack::update_hot_output_volume_() {
     if (this->audio_task_handle_ != nullptr) xTaskNotifyGive(this->audio_task_handle_);
   }
 #endif
-  if (previous != combined_q31) {
-    ESP_LOGD(TAG,
-             "Master volume: output_q31=%" PRId32 " master_q31=%" PRId32 " hot_q31=%" PRId32
-             " linear=%.3f hw_master=%s boost=%.1f dB previous_q31=%" PRId32,
-             output_q31, master_q31, combined_q31, linear, hardware_master ? "yes" : "no", boost_db, previous);
+  (void) previous;
+  // One short line when what is applied changes: software gain (media player volume +
+  // boost) and the codec master (adaptive reduction + boost headroom).
+  auto to_db = [](float lin) { return lin > 0.0f ? 20.0f * std::log10(lin) : -120.0f; };
+  const float sw_db = to_db(linear);
+  if (std::fabs(sw_db - this->logged_sw_db_) >= 0.05f || std::fabs(codec_master - this->logged_codec_) >= 0.005f ||
+      boost_db != this->logged_boost_db_) {
+    this->logged_sw_db_ = sw_db;
+    this->logged_codec_ = codec_master;
+    this->logged_boost_db_ = boost_db;
+    ESP_LOGD(TAG, "Output gain: software %.1f dB (boost %+.0f dB), codec master %.0f %%", sw_db, boost_db,
+             codec_master * 100.0f);
   }
 }
 

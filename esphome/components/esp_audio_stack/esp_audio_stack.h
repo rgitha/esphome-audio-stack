@@ -31,6 +31,7 @@
 
 #include <atomic>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -964,6 +965,7 @@ class ESPAudioStack final : public Component {
   std::atomic<float> master_volume_linear_{1.0f};          // unclipped user value for hardware codec volume APIs
   std::atomic<float> output_boost_db_{0.0f};               // output boost (dB), see set_output_boost_db()
   std::atomic<float> hardware_master_effective_{1.0f};     // codec master actually applied (master + boost headroom)
+  float logged_sw_db_{NAN}, logged_codec_{NAN}, logged_boost_db_{NAN};  // last "Output gain" log line
   std::atomic<float> master_volume_min_db_{-49.0f};                     // 0..100% master curve floor; 0% remains hard mute
   bool use_stereo_aec_ref_{false};  // ES8311 digital feedback: RX stereo with L=mic, R=ref
   bool ref_channel_right_{false};   // Which channel is AEC reference: false=L, true=R
