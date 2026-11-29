@@ -56,6 +56,7 @@ static constexpr int VAD_MODE_3 = 3;
 #include "../esp_audio_stack/audio_core_ring_buffer_caps.h"
 
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -199,6 +200,11 @@ class EspAfe final : public Component, public AudioProcessor {
   }
   float get_input_volume_dbfs() const { return this->input_volume_dbfs_.load(std::memory_order_relaxed); }
   float get_output_rms_dbfs() const { return this->output_rms_dbfs_.load(std::memory_order_relaxed); }
+  // Post-AFE stage gain (AGC or fixed), whole dB, measured over about 1 s; NAN when the
+  // stage is off (a too quiet window keeps the last value). take_agc_gain_fresh() clears the flag.
+  void set_agc_gain_sensor_enabled(bool en) { this->agc_gain_sensor_enabled_ = en; }
+  float get_agc_gain_db() const { return this->agc_gain_db_.load(std::memory_order_relaxed); }
+  bool take_agc_gain_fresh() { return this->agc_gain_fresh_.exchange(false, std::memory_order_relaxed); }
 
   // Reinit with a new mode string (e.g. "sr_low_cost", "voip_high_perf").
   // Caller must stop audio processing before calling this.
@@ -277,6 +283,7 @@ class EspAfe final : public Component, public AudioProcessor {
   void release_post_afe_agc_();
   void reset_post_afe_agc_();
   bool process_post_afe_agc_frame_(const int16_t *input, int16_t *output, size_t samples);
+  void measure_agc_gain_(const int16_t *in, const int16_t *out, size_t samples);
 
  public:
   // AudioProcessor: the post-AFE stage owns the output gain; its input for measurements
@@ -344,6 +351,10 @@ class EspAfe final : public Component, public AudioProcessor {
   int16_t *pre_gain_buf_{nullptr};  // the output frame before the post-AFE stage
   size_t pre_gain_capacity_{0};
   bool pre_gain_valid_{false};
+  // AGC gain sensor: mean |x| of every 4th sample before and after the stage, ~1 s windows
+  uint64_t agc_gain_in_sum_{0};
+  uint64_t agc_gain_out_sum_{0};
+  uint32_t agc_gain_samples_{0};
 #endif
   // Last mic_channels_in seen by process(); used to drop a partial
   // staged frame if the consumer flips the channel layout without
@@ -463,6 +474,9 @@ class EspAfe final : public Component, public AudioProcessor {
   std::atomic<bool> voice_present_{false};
   std::atomic<float> input_volume_dbfs_{-120.0f};
   std::atomic<float> output_rms_dbfs_{-120.0f};
+  bool agc_gain_sensor_enabled_{false};
+  std::atomic<float> agc_gain_db_{NAN};
+  std::atomic<bool> agc_gain_fresh_{false};
   bool input_volume_sensor_enabled_{false};
   bool output_rms_sensor_enabled_{false};
   uint8_t rms_sensor_divider_{0};
@@ -636,6 +650,34 @@ class AfeInputVolumeSensor final : public sensor::Sensor, public PollingComponen
       this->publish_state(this->parent_->get_input_volume_dbfs());
     }
   }
+};
+
+// Publishes on change; unknown after two updates without a fresh measurement
+class AfeAgcGainSensor final : public sensor::Sensor, public PollingComponent, public Parented<EspAfe> {
+ public:
+  float get_setup_priority() const override { return setup_priority::DATA; }
+
+  void update() override {
+    if (this->parent_ == nullptr)
+      return;
+    float v = NAN;
+    if (this->parent_->take_agc_gain_fresh()) {
+      this->stale_ = 0;
+      v = this->parent_->get_agc_gain_db();
+    } else if (this->stale_ < 2 && ++this->stale_ < 2) {
+      return;  // keep the last value one more update
+    }
+    if (std::isnan(v) && std::isnan(this->last_))
+      return;
+    if (v == this->last_)
+      return;
+    this->last_ = v;
+    this->publish_state(v);
+  }
+
+ protected:
+  float last_{NAN};
+  uint8_t stale_{2};
 };
 
 class AfeOutputRmsSensor final : public sensor::Sensor, public PollingComponent, public Parented<EspAfe> {

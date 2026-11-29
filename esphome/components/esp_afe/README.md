@@ -379,12 +379,15 @@ sensor:
     output_rms:
       name: "Output RMS"
       update_interval: 250ms
+    agc_gain:
+      name: "AGC gain"
 ```
 
 | Sensor | Unit | Description |
 |--------|------|-------------|
 | `input_volume` | dBFS | RMS level of mic input before processing. Useful for mic gain calibration |
 | `output_rms` | dBFS | RMS level of processed output. Compare with input to see NS/AGC effect |
+| `agc_gain` | dB | Gain the post-AFE stage (AGC or `agc_fixed_gain`) applies to the output, to the nearest dB, measured over 1 s and checked every 2 s (default); sent only when it changes, unknown when the stage is off. A very quiet second keeps the last value |
 
 ## Actions
 
