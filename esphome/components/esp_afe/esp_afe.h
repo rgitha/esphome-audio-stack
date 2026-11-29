@@ -137,6 +137,9 @@ class EspAfe final : public Component, public AudioProcessor {
   void set_agc_enabled(bool en) { this->agc_enabled_.store(en, std::memory_order_relaxed); }
   void set_agc_compression_gain(int gain) { this->agc_compression_gain_ = gain; }
   void set_agc_target_level(int level) { this->agc_target_level_ = level; }
+  /// Dual-mic post-AFE stage when AGC is off: fixed digital gain (dB, 0 = none),
+  /// limited at the AGC target level (esp_agc mode 3)
+  void set_agc_fixed_gain(int gain) { this->agc_fixed_gain_ = gain; }
   void set_memory_alloc_mode(int mode) { this->memory_alloc_mode_ = mode; }
   void set_afe_linear_gain(float gain) { this->afe_linear_gain_ = gain; }
   void set_task_core(int core) { this->task_core_ = core; }
@@ -274,6 +277,15 @@ class EspAfe final : public Component, public AudioProcessor {
   void release_post_afe_agc_();
   void reset_post_afe_agc_();
   bool process_post_afe_agc_frame_(const int16_t *input, int16_t *output, size_t samples);
+
+ public:
+  // AudioProcessor: the post-AFE stage owns the output gain; its input for measurements
+  bool owns_output_gain() const override { return this->post_afe_agc_ != nullptr; }
+  const int16_t *pre_gain_output() const override {
+    return this->pre_gain_valid_ ? this->pre_gain_buf_ : nullptr;
+  }
+
+ protected:
 #endif
   bool start_reconfigure_task_();
   static void reconfigure_task_trampoline(void *arg);
@@ -329,6 +341,9 @@ class EspAfe final : public Component, public AudioProcessor {
   int16_t post_afe_agc_input_[kPostAfeAgcQuantumSamples]{};
   int16_t post_afe_agc_output_[kPostAfeAgcQuantumSamples]{};
   size_t post_afe_agc_input_samples_{0};
+  int16_t *pre_gain_buf_{nullptr};  // the output frame before the post-AFE stage
+  size_t pre_gain_capacity_{0};
+  bool pre_gain_valid_{false};
 #endif
   // Last mic_channels_in seen by process(); used to drop a partial
   // staged frame if the consumer flips the channel layout without
@@ -390,6 +405,7 @@ class EspAfe final : public Component, public AudioProcessor {
   std::atomic<bool> agc_enabled_{true};
   int agc_compression_gain_{9};
   int agc_target_level_{3};
+  int agc_fixed_gain_{0};
   int memory_alloc_mode_{AFE_MEMORY_ALLOC_MORE_PSRAM};
   float afe_linear_gain_{1.0f};
   int task_core_{1};

@@ -1429,8 +1429,19 @@ void ESPAudioStack::process_aec_and_callbacks_(AudioTaskCtx &ctx) {
 #endif
 
 #ifdef USE_ESP_AUDIO_STACK_CAPTURE
-  this->capture_audio_(CapturePoint::PROCESSOR_OUTPUT, ctx.output_buffer, ctx.current_output_frame_size,
-                       this->get_output_sample_rate(), 16, 1, 1);
+  {
+    // The processor output before any gain stage of its own (and before the trim)
+    const int16_t *processed = ctx.output_buffer;
+#ifdef USE_AUDIO_PROCESSOR
+    if (ctx.processor_enabled && this->processor_ != nullptr && ctx.output_buffer == ctx.aec_output) {
+      const int16_t *pre = this->processor_->pre_gain_output();
+      if (pre != nullptr)
+        processed = pre;
+    }
+#endif
+    this->capture_audio_(CapturePoint::PROCESSOR_OUTPUT, processed, ctx.current_output_frame_size,
+                         this->get_output_sample_rate(), 16, 1, 1);
+  }
 #endif
   this->apply_post_processor_gain_(ctx);
 #ifdef USE_ESP_AUDIO_STACK_CAPTURE
@@ -1443,6 +1454,13 @@ void ESPAudioStack::process_aec_and_callbacks_(AudioTaskCtx &ctx) {
 void ESPAudioStack::apply_post_processor_gain_(AudioTaskCtx &ctx) {
   if (ctx.output_buffer == nullptr)
     return;
+#ifdef USE_AUDIO_PROCESSOR
+  // A processor with its own output gain stage (post-AFE AGC / fixed gain): the
+  // trim stays off its output (separated raw streams still get it, from esp_afe)
+  if (ctx.processor_enabled && this->processor_ != nullptr && ctx.output_buffer == ctx.aec_output &&
+      this->processor_->owns_output_gain())
+    return;
+#endif
 
   if (ctx.mic_gain_q31 != INT32_MAX) {
     auto *output_bytes = reinterpret_cast<uint8_t *>(ctx.output_buffer);

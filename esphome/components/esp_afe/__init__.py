@@ -61,6 +61,7 @@ CONF_AGC_ENABLED = "agc_enabled"
 CONF_POST_AFE_AGC_SUPPORT = "post_afe_agc_support"
 CONF_AGC_COMPRESSION_GAIN = "agc_compression_gain"
 CONF_AGC_TARGET_LEVEL = "agc_target_level"
+CONF_AGC_FIXED_GAIN = "agc_fixed_gain"
 CONF_VAD_MODE = "vad_mode"
 CONF_VAD_MIN_SPEECH_MS = "vad_min_speech_ms"
 CONF_VAD_MIN_NOISE_MS = "vad_min_noise_ms"
@@ -170,6 +171,10 @@ CONFIG_SCHEMA = cv.All(
                 min=0, max=30
             ),
             cv.Optional(CONF_AGC_TARGET_LEVEL, default=3): cv.int_range(min=0, max=31),
+            # Dual mic, AGC off: fixed digital gain on the output instead (dB, 0 = none),
+            # limited at agc_target_level. With either stage the stack's Mic Gain trim
+            # stays off the output (the separated raw streams keep it).
+            cv.Optional(CONF_AGC_FIXED_GAIN, default=0): cv.int_range(min=0, max=30),
             cv.Optional(CONF_MEMORY_ALLOC_MODE, default="more_psram"): cv.enum(
                 MEMORY_ALLOC_MODES, lower=True
             ),
@@ -235,7 +240,7 @@ def _post_agc_required(config):
         and "agc" in switch
         for switch in switches
     )
-    requested = config[CONF_AGC_ENABLED] or has_switch
+    requested = config[CONF_AGC_ENABLED] or has_switch or config[CONF_AGC_FIXED_GAIN] > 0
     support = config[CONF_POST_AFE_AGC_SUPPORT]
     if support is False and requested:
         raise cv.Invalid("post_afe_agc_support: false conflicts with dual-mic AGC or its switch")
@@ -273,6 +278,7 @@ async def to_code(config):
     cg.add(var.set_agc_enabled(config[CONF_AGC_ENABLED]))
     cg.add(var.set_agc_compression_gain(config[CONF_AGC_COMPRESSION_GAIN]))
     cg.add(var.set_agc_target_level(config[CONF_AGC_TARGET_LEVEL]))
+    cg.add(var.set_agc_fixed_gain(config[CONF_AGC_FIXED_GAIN]))
     cg.add(var.set_memory_alloc_mode(config[CONF_MEMORY_ALLOC_MODE]))
     cg.add(var.set_afe_linear_gain(config[CONF_AFE_LINEAR_GAIN]))
     cg.add(var.set_task_core(config[CONF_TASK_CORE]))

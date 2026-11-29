@@ -209,6 +209,7 @@ esp_afe:
 | `continuous_vad` | bool | `false` | Allow VAD to keep the microphone/AFE path active without an external consumer. Use `true` when the `Voice Detected` binary sensor must work in standby; keep `false` when another consumer should own the mic lifecycle. |
 | `agc_compression_gain` | int | `9` | AGC compression gain in dB (0-30), also used by the dual-mic post-AFE stage |
 | `agc_target_level` | int | `3` | AGC target level (0-31, lower value = louder output), also used by the dual-mic post-AFE stage |
+| `agc_fixed_gain` | int | `0` | Dual mic, AGC off: fixed digital gain in dB (0-30, 0 = none) on the output instead, limited at `agc_target_level`. With the AGC or this gain active, `esp_audio_stack` does not apply its Mic Gain trim to the output (raw channels keep it), and measurements (`PROCESSOR_OUTPUT` capture) read the output from before the stage |
 | `memory_alloc_mode` | string | `more_psram` | Memory allocation: `more_internal`, `internal_psram_balance`, `more_psram` |
 | `afe_linear_gain` | float | `1.0` | Linear gain multiplier applied to output (0.1-10.0) |
 | `task_core` | int | `1` | Core preference for the esp-sr SE/BSS worker task created by the AFE instance. |

@@ -115,6 +115,16 @@ class AudioProcessor {
   /// continuous background input, but a VAD toggle alone must not imply boot
   /// mic ownership. Default false preserves zero-cost idle behavior.
   virtual bool wants_background_input() const { return false; }
+
+  /// True when the processor applies its own gain stage to its output (e.g. a
+  /// post-processing AGC or fixed gain). The stack then does not apply its Mic
+  /// Gain trim to the processor output. Called from the audio task.
+  virtual bool owns_output_gain() const { return false; }
+
+  /// The last process() output from before the processor's own output gain stage
+  /// (output_samples), or nullptr if there is none. Valid until the next process().
+  /// Measurements of the processed sound (e.g. room noise) read this one.
+  virtual const int16_t *pre_gain_output() const { return nullptr; }
 };
 
 }  // namespace esphome::esp_audio_stack

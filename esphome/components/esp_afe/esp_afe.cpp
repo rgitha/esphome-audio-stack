@@ -145,14 +145,29 @@ static inline void silence_frame(int16_t *out, int output_samples) {
 #ifdef USE_ESP_AFE_POST_AGC
 bool EspAfe::prepare_post_afe_agc_() {
   this->release_post_afe_agc_();
-  if (this->mic_num_ < 2 || !this->agc_enabled_.load(std::memory_order_relaxed))
+  const bool agc = this->agc_enabled_.load(std::memory_order_relaxed);
+  // AGC on: adaptive digital AGC (mode 2). AGC off with a fixed gain: fixed digital
+  // gain with the limiter at the target level (mode 3). Neither: no stage.
+  if (this->mic_num_ < 2 || (!agc && this->agc_fixed_gain_ <= 0))
     return true;
-  this->post_afe_agc_ = esp_agc_open(AGC_MODE_2, 16000);
+  if (this->pre_gain_buf_ == nullptr) {
+    const size_t cap = std::max<size_t>(1024, static_cast<size_t>(this->frame_spec().output_samples));
+    this->pre_gain_buf_ = static_cast<int16_t *>(heap_caps_malloc(cap * sizeof(int16_t), MALLOC_CAP_SPIRAM));
+    if (this->pre_gain_buf_ == nullptr) {
+      ESP_LOGE(TAG, "Failed to allocate the post-AFE measurement buffer");
+      return false;
+    }
+    this->pre_gain_capacity_ = cap;
+  }
+  this->post_afe_agc_ = esp_agc_open(agc ? AGC_MODE_2 : AGC_MODE_3, 16000);
   if (this->post_afe_agc_ == nullptr) {
-    ESP_LOGE(TAG, "Failed to create dual-mic post-AFE AGC");
+    ESP_LOGE(TAG, "Failed to create dual-mic post-AFE %s", agc ? "AGC" : "fixed gain");
     return false;
   }
-  set_agc_config(this->post_afe_agc_, this->agc_compression_gain_, 1, this->agc_target_level_);
+  set_agc_config(this->post_afe_agc_, agc ? this->agc_compression_gain_ : this->agc_fixed_gain_, 1,
+                 this->agc_target_level_);
+  ESP_LOGI(TAG, "Post-AFE %s: %d dB, limit -%d dBFS", agc ? "AGC (up to)" : "fixed gain",
+           agc ? this->agc_compression_gain_ : this->agc_fixed_gain_, this->agc_target_level_);
   this->reset_post_afe_agc_();
   return true;
 }
@@ -165,6 +180,7 @@ void EspAfe::release_post_afe_agc_() {
 }
 
 void EspAfe::reset_post_afe_agc_() {
+  this->pre_gain_valid_ = false;
   this->post_afe_agc_input_samples_ = 0;
   memset(this->post_afe_agc_output_, 0, sizeof(this->post_afe_agc_output_));
 }
@@ -339,7 +355,8 @@ bool EspAfe::build_instance_(AfeInstance *instance) {
   cfg->wakenet_model_name = nullptr;
   cfg->wakenet_model_name_2 = nullptr;
 
-  const bool use_post_afe_agc = afe_mic_channels >= 2 && this->agc_enabled_.load(std::memory_order_relaxed);
+  const bool use_post_afe_agc =
+      afe_mic_channels >= 2 && (this->agc_enabled_.load(std::memory_order_relaxed) || this->agc_fixed_gain_ > 0);
   // ESP-SR 2.5.3 still omits AGC from its effective 2MIC graph. Do not claim
   // an internal stage exists; dual-mic GMF output is processed explicitly.
   cfg->agc_init = this->agc_enabled_.load(std::memory_order_relaxed) && !use_post_afe_agc;
@@ -1376,9 +1393,17 @@ bool EspAfe::process(const int16_t *in_mic, const int16_t *in_ref, int16_t *out,
 #ifdef USE_ESP_AFE_POST_AGC
       // Run post-AFE AGC only after a complete consumer frame is assembled,
       // independently of the manager's native output block size.
-      if (this->post_afe_agc_ != nullptr &&
-          !this->process_post_afe_agc_frame_(out, out, static_cast<size_t>(os))) {
-        ESP_LOGW(TAG, "Post-AFE AGC failed; affected 10ms blocks bypassed");
+      if (this->post_afe_agc_ != nullptr) {
+        // Keep the frame from before the stage for measurements (pre_gain_output)
+        const size_t n = static_cast<size_t>(os);
+        if (this->pre_gain_buf_ != nullptr && n <= this->pre_gain_capacity_) {
+          memcpy(this->pre_gain_buf_, out, n * sizeof(int16_t));
+          this->pre_gain_valid_ = true;
+        } else {
+          this->pre_gain_valid_ = false;
+        }
+        if (!this->process_post_afe_agc_frame_(out, out, n))
+          ESP_LOGW(TAG, "Post-AFE AGC failed; affected 10ms blocks bypassed");
       }
 #endif
       processed = true;
@@ -1389,6 +1414,9 @@ bool EspAfe::process(const int16_t *in_mic, const int16_t *in_ref, int16_t *out,
   if (!processed) {
     diag_add(this->process_output_miss_);
     silence_frame(out, os);
+#ifdef USE_ESP_AFE_POST_AGC
+    this->pre_gain_valid_ = false;
+#endif
   }
 
   // Release drain guard BEFORE emitting telemetry / counters: those touch
