@@ -20,6 +20,8 @@ class MicGainNumber final : public number::Number, public Component {
   void set_min_db(float min_db) { this->min_db_ = min_db; }
   void set_max_db(float max_db) { this->max_db_ = max_db; }
   void set_initial_db(float initial_db) { this->initial_db_ = initial_db; }
+  // The main output gain stage's value (fixed gain / AGC ceiling) instead of mic_gain
+  void set_output(bool output) { this->output_ = output; }
 
   void setup() override {
     float value;
@@ -32,7 +34,8 @@ class MicGainNumber final : public number::Number, public Component {
   }
 
   void dump_config() override {
-    log_config("audio_stack.mic_gain", "Mic Gain Number (post-processor dB, range %.1f..%.1f)", this->min_db_,
+    log_config("audio_stack.mic_gain", "%s (dB, range %.1f..%.1f)",
+               this->output_ ? "Main Output Gain Number" : "Mic Gain Number (post-processor)", this->min_db_,
                this->max_db_);
   }
 
@@ -48,7 +51,9 @@ class MicGainNumber final : public number::Number, public Component {
   }
 
   void apply_(float value) {
-    if (this->parent_ != nullptr) {
+    if (this->parent_ != nullptr && this->output_) {
+      this->parent_->set_output_gain_db(value);
+    } else if (this->parent_ != nullptr) {
       float linear = std::pow(10.0f, value / 20.0f);
       this->parent_->set_mic_gain(linear);
     }
@@ -68,6 +73,7 @@ class MicGainNumber final : public number::Number, public Component {
   float min_db_{-20.0f};
   float max_db_{30.0f};
   float initial_db_{0.0f};
+  bool output_{false};
 };
 
 class MasterVolumeNumber final : public number::Number, public Component {

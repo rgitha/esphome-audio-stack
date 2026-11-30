@@ -1461,6 +1461,10 @@ void ESPAudioStack::apply_post_processor_gain_(AudioTaskCtx &ctx) {
       this->processor_->owns_output_gain())
     return;
 #endif
+  if (this->output_gain_enabled_) {
+    this->apply_output_gain_stage_(ctx);
+    return;
+  }
 
   if (ctx.mic_gain_q31 != INT32_MAX) {
     auto *output_bytes = reinterpret_cast<uint8_t *>(ctx.output_buffer);
@@ -1474,6 +1478,99 @@ void ESPAudioStack::apply_post_processor_gain_(AudioTaskCtx &ctx) {
   if (ctx.mic_gain_boost_q16 > (1U << 16)) {
     apply_microphone_boost_q16(ctx.output_buffer, ctx.current_output_frame_size, ctx.mic_gain_boost_q16);
   }
+}
+
+// Main output gain stage: fixed gain, or a slow speech leveller (AGC) with the fixed
+// value as its ceiling. Per frame (about 10-32 ms): one pass for level and peak, one
+// for the gain; no buffers.
+void ESPAudioStack::apply_output_gain_stage_(AudioTaskCtx &ctx) {
+  static constexpr float LIMIT = 0.891f * 32767.0f;  // peaks at most -1 dBFS
+  static constexpr float UP_DB_PER_S = 3.0f;          // quiet talk lifted within seconds
+  static constexpr float DOWN_DB_PER_S = 10.0f;       // a raised voice turned down fast
+  static constexpr float SPEECH_ABOVE_NOISE_DB = 10.0f;
+  static constexpr float SPEECH_MIN_DBFS = -70.0f;
+  static constexpr float NOISE_RISE_DB_PER_S = 1.0f;  // noise floor follows slowly upwards
+  static constexpr float REF_ACTIVE_DBFS = -50.0f;    // speaker reference above this: hold
+  static constexpr uint32_t REF_HOLD_MS = 300;
+
+  int16_t *buf = ctx.output_buffer;
+  const size_t n = ctx.current_output_frame_size;
+  if (buf == nullptr || n == 0)
+    return;
+  const float max_db = this->output_gain_max_db_.load(std::memory_order_relaxed);
+  const bool agc = this->output_agc_.load(std::memory_order_relaxed);
+  const uint32_t rate = this->get_output_sample_rate();
+  const float dt = rate > 0 ? static_cast<float>(n) / static_cast<float>(rate) : 0.01f;
+
+  // Level and peak of this frame before the gain
+  float sum_sq = 0.0f;
+  int32_t peak = 0;
+  for (size_t i = 0; i < n; i++) {
+    const int32_t v = buf[i];
+    sum_sq += static_cast<float>(v) * static_cast<float>(v);
+    const int32_t a = v < 0 ? -v : v;
+    if (a > peak)
+      peak = a;
+  }
+  const float in_db = 10.0f * log10f(sum_sq / static_cast<float>(n) / (32768.0f * 32768.0f) + 1e-12f);
+
+  float gain_db = max_db;
+  if (agc) {
+    // Speaker reference active (far end of a call, our own replies or music): hold
+#ifdef USE_AUDIO_PROCESSOR
+    if (ctx.spk_ref_buffer != nullptr && ctx.input_frame_size > 0 &&
+        compute_rms_dbfs_i16(ctx.spk_ref_buffer, ctx.input_frame_size, 1) > REF_ACTIVE_DBFS)
+      this->agc_far_end_until_ms_ = ctx.now_ms + REF_HOLD_MS;
+#endif
+    const bool far_end = static_cast<int32_t>(this->agc_far_end_until_ms_ - ctx.now_ms) > 0;
+    // Noise floor: falls at once to quieter frames, rises slowly
+    if (in_db < this->agc_noise_db_)
+      this->agc_noise_db_ = in_db;
+    else
+      this->agc_noise_db_ += NOISE_RISE_DB_PER_S * dt;
+    if (std::isnan(this->agc_gain_db_))
+      this->agc_gain_db_ = max_db;  // start like the fixed gain
+    const bool speech = !far_end && in_db > SPEECH_MIN_DBFS && in_db > this->agc_noise_db_ + SPEECH_ABOVE_NOISE_DB;
+    if (speech) {
+      // Smoothed speech level (power average, about 0.5 s)
+      const float a = dt / (0.5f + dt);
+      if (std::isnan(this->agc_speech_db_)) {
+        this->agc_speech_db_ = in_db;
+      } else {
+        const float p = powf(10.0f, this->agc_speech_db_ / 10.0f) * (1.0f - a) + powf(10.0f, in_db / 10.0f) * a;
+        this->agc_speech_db_ = 10.0f * log10f(p + 1e-12f);
+      }
+      float want = this->agc_target_dbfs_ - this->agc_speech_db_;
+      const float lo = std::min(this->agc_min_gain_db_, max_db);
+      want = want < lo ? lo : (want > max_db ? max_db : want);
+      const float err = want - this->agc_gain_db_;
+      const float step = err > 0 ? std::min(err, UP_DB_PER_S * dt) : std::max(err, -DOWN_DB_PER_S * dt);
+      this->agc_gain_db_ += step;
+    }
+    if (this->agc_gain_db_ > max_db)
+      this->agc_gain_db_ = max_db;  // the ceiling was lowered
+    gain_db = this->agc_gain_db_;
+  } else {
+    this->agc_gain_db_ = NAN;  // restart from the ceiling when switched on
+    this->agc_speech_db_ = NAN;
+  }
+
+  // Limiter: this frame's gain at most what keeps its peak at -1 dBFS
+  float target_lin = powf(10.0f, gain_db / 20.0f);
+  if (peak > 0 && static_cast<float>(peak) * target_lin > LIMIT)
+    target_lin = LIMIT / static_cast<float>(peak);
+  // Gain changes: down at once (no overshoot), up as a ramp over the frame (no clicks)
+  const float start_lin = target_lin < this->agc_applied_lin_ ? target_lin : this->agc_applied_lin_;
+  const float step_lin = (target_lin - start_lin) / static_cast<float>(n);
+  float g = start_lin;
+  for (size_t i = 0; i < n; i++) {
+    float y = static_cast<float>(buf[i]) * g;
+    y = y > 32767.0f ? 32767.0f : (y < -32768.0f ? -32768.0f : y);
+    buf[i] = static_cast<int16_t>(lrintf(y));
+    g += step_lin;
+  }
+  this->agc_applied_lin_ = target_lin;
+  this->output_gain_applied_db_.store(gain_db, std::memory_order_relaxed);
 }
 
 void ESPAudioStack::dispatch_mic_callbacks_(const AudioTaskCtx &ctx) {

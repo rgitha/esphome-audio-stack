@@ -9,17 +9,9 @@ DEPENDENCIES = ["esp_afe"]
 
 CONF_INPUT_VOLUME = "input_volume"
 CONF_OUTPUT_RMS = "output_rms"
-CONF_AGC_GAIN = "agc_gain"
 
 AfeInputVolumeSensor = esp_afe_ns.class_(
     "AfeInputVolumeSensor",
-    sensor.Sensor,
-    cg.PollingComponent,
-    cg.Parented.template(EspAfe),
-)
-
-AfeAgcGainSensor = esp_afe_ns.class_(
-    "AfeAgcGainSensor",
     sensor.Sensor,
     cg.PollingComponent,
     cg.Parented.template(EspAfe),
@@ -52,15 +44,6 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_OUTPUT_RMS): _sensor_schema(
             AfeOutputRmsSensor, "mdi:waveform"
         ),
-        # Gain of the post-AFE stage (AGC or fixed) on the main output, whole dB,
-        # measured over 1 s windows; published on change, unknown when the stage is off.
-        cv.Optional(CONF_AGC_GAIN): sensor.sensor_schema(
-            AfeAgcGainSensor,
-            unit_of_measurement="dB",
-            accuracy_decimals=0,
-            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-            icon="mdi:tune-vertical",
-        ).extend(cv.polling_component_schema("2s")),
     }
 )
 
@@ -78,10 +61,4 @@ async def to_code(config):
         cg.add(parent.set_output_rms_sensor_enabled(True))
         var = await sensor.new_sensor(config[CONF_OUTPUT_RMS])
         await cg.register_component(var, config[CONF_OUTPUT_RMS])
-        cg.add(var.set_parent(parent))
-
-    if CONF_AGC_GAIN in config:
-        cg.add(parent.set_agc_gain_sensor_enabled(True))
-        var = await sensor.new_sensor(config[CONF_AGC_GAIN])
-        await cg.register_component(var, config[CONF_AGC_GAIN])
         cg.add(var.set_parent(parent))

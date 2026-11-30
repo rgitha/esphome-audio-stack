@@ -20,6 +20,9 @@ CONF_MASTER_VOLUME = "master_volume"
 CONF_SPEAKER_ID = "speaker_id"
 CONF_INPUT_PGA = "input_pga"
 CONF_REFERENCE_PGA = "reference_pga"
+CONF_OUTPUT_MIC_GAIN = "output_mic_gain"
+CONF_AGC_TARGET_LEVEL = "agc_target_level"
+CONF_AGC_MIN_GAIN = "agc_min_gain"
 
 # Number classes
 MicGainNumber = esp_audio_stack_ns.class_("MicGainNumber", number.Number, cg.Component)
@@ -59,10 +62,32 @@ def _validate_mic_gain_range(config):
 
 MIC_GAIN_SCHEMA = cv.All(MIC_GAIN_SCHEMA, _validate_mic_gain_range)
 
+# The main output's own gain stage (fixed gain, or the AGC's ceiling with the
+# output_agc switch); the separated raw streams keep mic_gain
+OUTPUT_GAIN_SCHEMA = cv.All(
+    number.number_schema(
+        MicGainNumber,
+        entity_category=ENTITY_CATEGORY_CONFIG,
+        icon="mdi:microphone-plus",
+        unit_of_measurement="dB",
+    ).extend(
+        {
+            cv.Optional(CONF_MIN_VALUE, default=18.0): cv.float_range(min=0.0, max=42.0),
+            cv.Optional(CONF_MAX_VALUE, default=36.0): cv.float_range(min=0.0, max=42.0),
+            cv.Optional(CONF_INITIAL_VALUE, default=33.0): cv.float_range(min=0.0, max=42.0),
+            # AGC: speech level aimed at (dBFS) and the lowest gain it may use (dB)
+            cv.Optional(CONF_AGC_TARGET_LEVEL, default=-14.0): cv.float_range(min=-30.0, max=-3.0),
+            cv.Optional(CONF_AGC_MIN_GAIN, default=12.0): cv.float_range(min=0.0, max=42.0),
+        }
+    ),
+    _validate_mic_gain_range,
+)
+
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_ESP_AUDIO_STACK_ID): cv.use_id(ESPAudioStack),
         cv.Optional(CONF_MIC_GAIN): MIC_GAIN_SCHEMA,
+        cv.Optional(CONF_OUTPUT_MIC_GAIN): OUTPUT_GAIN_SCHEMA,
         cv.Optional(CONF_INPUT_PGA): HARDWARE_GAIN_SCHEMA,
         cv.Optional(CONF_REFERENCE_PGA): HARDWARE_GAIN_SCHEMA,
         cv.Optional(CONF_MASTER_VOLUME): number.number_schema(
@@ -132,6 +157,15 @@ async def to_code(config):
     parent = await cg.get_variable(config[CONF_ESP_AUDIO_STACK_ID])
 
     await _setup_mic_gain(config, CONF_MIC_GAIN, parent)
+    if CONF_OUTPUT_MIC_GAIN in config:
+        conf = config[CONF_OUTPUT_MIC_GAIN]
+        await _setup_mic_gain(config, CONF_OUTPUT_MIC_GAIN, parent)
+        var = await cg.get_variable(conf[CONF_ID])
+        cg.add(var.set_output(True))
+        cg.add(parent.set_output_gain_enabled(True))
+        cg.add(parent.set_output_gain_db(conf[CONF_INITIAL_VALUE]))
+        cg.add(parent.set_output_agc_target_dbfs(conf[CONF_AGC_TARGET_LEVEL]))
+        cg.add(parent.set_output_agc_min_gain_db(conf[CONF_AGC_MIN_GAIN]))
     for key in (CONF_INPUT_PGA, CONF_REFERENCE_PGA):
         if key not in config:
             continue

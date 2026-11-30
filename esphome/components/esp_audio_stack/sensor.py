@@ -11,6 +11,14 @@ from . import CONF_ESP_AUDIO_STACK_ID, ESPAudioStack, esp_audio_stack_ns
 CONF_SLOT = "slot"
 CONF_TDM_SLOT_LEVELS = "tdm_slot_levels"
 CONF_STD_SLOT_LEVELS = "std_slot_levels"
+CONF_OUTPUT_GAIN_APPLIED = "output_gain_applied"
+
+OutputGainAppliedSensor = esp_audio_stack_ns.class_(
+    "OutputGainAppliedSensor",
+    sensor.Sensor,
+    cg.PollingComponent,
+    cg.Parented.template(ESPAudioStack),
+)
 
 TdmSlotLevelSensor = esp_audio_stack_ns.class_(
     "TdmSlotLevelSensor",
@@ -43,6 +51,15 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_STD_SLOT_LEVELS): cv.ensure_list(
             _slot_level_schema(cv.one_of("left", "right", lower=True))
         ),
+        # Gain of the main output gain stage (number output_mic_gain), whole dB,
+        # published when it changes
+        cv.Optional(CONF_OUTPUT_GAIN_APPLIED): sensor.sensor_schema(
+            OutputGainAppliedSensor,
+            unit_of_measurement="dB",
+            accuracy_decimals=0,
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+            icon="mdi:microphone-plus",
+        ).extend(cv.polling_component_schema("2s")),
     }
 )
 
@@ -83,3 +100,9 @@ async def to_code(config):
             await cg.register_component(var, conf)
             cg.add(var.set_parent(parent))
             cg.add(var.set_slot(slot))
+
+    if CONF_OUTPUT_GAIN_APPLIED in config:
+        conf = config[CONF_OUTPUT_GAIN_APPLIED]
+        var = await sensor.new_sensor(conf)
+        await cg.register_component(var, conf)
+        cg.add(var.set_parent(parent))

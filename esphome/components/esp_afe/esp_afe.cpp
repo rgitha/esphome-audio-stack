@@ -180,37 +180,9 @@ void EspAfe::release_post_afe_agc_() {
 }
 
 void EspAfe::reset_post_afe_agc_() {
-  this->agc_gain_in_sum_ = 0;
-  this->agc_gain_out_sum_ = 0;
-  this->agc_gain_samples_ = 0;
   this->pre_gain_valid_ = false;
   this->post_afe_agc_input_samples_ = 0;
   memset(this->post_afe_agc_output_, 0, sizeof(this->post_afe_agc_output_));
-}
-
-void EspAfe::measure_agc_gain_(const int16_t *in, const int16_t *out, size_t samples) {
-  // Rough on purpose: every 4th sample, mean absolute value, no weighting. The stage's
-  // 10 ms delay between in and out does not matter over a 1 s window.
-  uint32_t in_sum = 0, out_sum = 0;
-  for (size_t i = 0; i < samples; i += 4) {
-    in_sum += static_cast<uint32_t>(std::abs(static_cast<int32_t>(in[i])));
-    out_sum += static_cast<uint32_t>(std::abs(static_cast<int32_t>(out[i])));
-  }
-  this->agc_gain_in_sum_ += in_sum;
-  this->agc_gain_out_sum_ += out_sum;
-  this->agc_gain_samples_ += static_cast<uint32_t>((samples + 3) / 4);
-  if (this->agc_gain_samples_ < 4000)  // 1 s at 16 kHz
-    return;
-  // Below a mean of 4 (about -78 dBFS) the ratio is mostly rounding: keep the last value
-  if (this->agc_gain_in_sum_ >= 4ULL * this->agc_gain_samples_ && this->agc_gain_out_sum_ > 0) {
-    const float db = std::round(20.0f * std::log10(static_cast<float>(this->agc_gain_out_sum_) /
-                                                   static_cast<float>(this->agc_gain_in_sum_)));
-    this->agc_gain_db_.store(db, std::memory_order_relaxed);
-  }
-  this->agc_gain_fresh_.store(true, std::memory_order_relaxed);
-  this->agc_gain_in_sum_ = 0;
-  this->agc_gain_out_sum_ = 0;
-  this->agc_gain_samples_ = 0;
 }
 
 bool EspAfe::process_post_afe_agc_frame_(const int16_t *input, int16_t *output, size_t samples) {
@@ -1432,8 +1404,6 @@ bool EspAfe::process(const int16_t *in_mic, const int16_t *in_ref, int16_t *out,
         }
         if (!this->process_post_afe_agc_frame_(out, out, n))
           ESP_LOGW(TAG, "Post-AFE AGC failed; affected 10ms blocks bypassed");
-        if (this->agc_gain_sensor_enabled_ && this->pre_gain_valid_)
-          this->measure_agc_gain_(this->pre_gain_buf_, out, n);
       }
 #endif
       processed = true;
