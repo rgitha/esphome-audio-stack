@@ -23,6 +23,7 @@ CONF_REFERENCE_PGA = "reference_pga"
 CONF_OUTPUT_MIC_GAIN = "output_mic_gain"
 CONF_AGC_TARGET_LEVEL = "agc_target_level"
 CONF_AGC_MIN_GAIN = "agc_min_gain"
+CONF_AGC_MAX_GAIN = "agc_max_gain"
 
 # Number classes
 MicGainNumber = esp_audio_stack_ns.class_("MicGainNumber", number.Number, cg.Component)
@@ -75,9 +76,11 @@ OUTPUT_GAIN_SCHEMA = cv.All(
             cv.Optional(CONF_MIN_VALUE, default=18.0): cv.float_range(min=0.0, max=42.0),
             cv.Optional(CONF_MAX_VALUE, default=36.0): cv.float_range(min=0.0, max=42.0),
             cv.Optional(CONF_INITIAL_VALUE, default=33.0): cv.float_range(min=0.0, max=42.0),
-            # AGC: speech level aimed at (dBFS) and the lowest gain it may use (dB)
+            # AGC: speech level aimed at (dBFS) and its gain range (dB); the number's
+            # value is the fixed gain and where the AGC starts, not its limit
             cv.Optional(CONF_AGC_TARGET_LEVEL, default=-14.0): cv.float_range(min=-30.0, max=-3.0),
-            cv.Optional(CONF_AGC_MIN_GAIN, default=12.0): cv.float_range(min=0.0, max=42.0),
+            cv.Optional(CONF_AGC_MIN_GAIN, default=18.0): cv.float_range(min=0.0, max=42.0),
+            cv.Optional(CONF_AGC_MAX_GAIN, default=36.0): cv.float_range(min=0.0, max=42.0),
         }
     ),
     _validate_mic_gain_range,
@@ -166,6 +169,7 @@ async def to_code(config):
         cg.add(parent.set_output_gain_db(conf[CONF_INITIAL_VALUE]))
         cg.add(parent.set_output_agc_target_dbfs(conf[CONF_AGC_TARGET_LEVEL]))
         cg.add(parent.set_output_agc_min_gain_db(conf[CONF_AGC_MIN_GAIN]))
+        cg.add(parent.set_output_agc_max_gain_db(conf[CONF_AGC_MAX_GAIN]))
     for key in (CONF_INPUT_PGA, CONF_REFERENCE_PGA):
         if key not in config:
             continue

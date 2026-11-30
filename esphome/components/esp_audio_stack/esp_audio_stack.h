@@ -317,15 +317,16 @@ class ESPAudioStack final : public Component {
   // Main output gain stage (the processor's main output only; separated raw streams
   // keep mic_gain). Configured by the output_mic_gain number: then the main output gets
   // this stage instead of mic_gain. With the AGC off it is a fixed gain; with it on, a
-  // slow speech leveller between agc_min and this value as the ceiling, holding in
-  // pauses and while the speaker reference is active (far end / own playback), with a
-  // peak limiter at -1 dBFS.
+  // slow speech leveller over its own range (agc_min .. agc_max; the fixed value is only
+  // where it starts), holding in pauses and while the speaker reference is active (far
+  // end / own playback), with a peak limiter at -1 dBFS.
   void set_output_gain_enabled(bool enabled) { this->output_gain_enabled_ = enabled; }
   void set_output_gain_db(float db) { this->output_gain_max_db_.store(db, std::memory_order_relaxed); }
   void set_output_agc(bool on) { this->output_agc_.store(on, std::memory_order_relaxed); }
   bool get_output_agc() const { return this->output_agc_.load(std::memory_order_relaxed); }
   void set_output_agc_target_dbfs(float db) { this->agc_target_dbfs_ = db; }
   void set_output_agc_min_gain_db(float db) { this->agc_min_gain_db_ = db; }
+  void set_output_agc_max_gain_db(float db) { this->agc_max_gain_db_ = db; }
   // Gain applied to the main output in dB (NAN before the first frame)
   float get_output_gain_applied_db() const { return this->output_gain_applied_db_.load(std::memory_order_relaxed); }
 
@@ -976,7 +977,8 @@ class ESPAudioStack final : public Component {
   std::atomic<bool> output_agc_{false};
   std::atomic<float> output_gain_applied_db_{NAN};
   float agc_target_dbfs_{-14.0f};
-  float agc_min_gain_db_{12.0f};
+  float agc_min_gain_db_{18.0f};
+  float agc_max_gain_db_{36.0f};
   float agc_gain_db_{NAN};          // current leveller gain
   float agc_speech_db_{NAN};        // smoothed speech level before the gain
   float agc_noise_db_{-60.0f};      // tracked noise floor before the gain

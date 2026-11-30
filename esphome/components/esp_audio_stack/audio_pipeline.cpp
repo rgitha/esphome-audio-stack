@@ -1480,8 +1480,8 @@ void ESPAudioStack::apply_post_processor_gain_(AudioTaskCtx &ctx) {
   }
 }
 
-// Main output gain stage: fixed gain, or a slow speech leveller (AGC) with the fixed
-// value as its ceiling. Per frame (about 10-32 ms): one pass for level and peak, one
+// Main output gain stage: fixed gain, or a slow speech leveller (AGC) over its own range
+// (agc_min .. agc_max), starting from the fixed value. Per frame (about 10-32 ms): one pass for level and peak, one
 // for the gain; no buffers.
 void ESPAudioStack::apply_output_gain_stage_(AudioTaskCtx &ctx) {
   static constexpr float LIMIT = 0.891f * 32767.0f;  // peaks at most -1 dBFS
@@ -1497,7 +1497,7 @@ void ESPAudioStack::apply_output_gain_stage_(AudioTaskCtx &ctx) {
   const size_t n = ctx.current_output_frame_size;
   if (buf == nullptr || n == 0)
     return;
-  const float max_db = this->output_gain_max_db_.load(std::memory_order_relaxed);
+  const float fixed_db = this->output_gain_max_db_.load(std::memory_order_relaxed);
   const bool agc = this->output_agc_.load(std::memory_order_relaxed);
   const uint32_t rate = this->get_output_sample_rate();
   const float dt = rate > 0 ? static_cast<float>(n) / static_cast<float>(rate) : 0.01f;
@@ -1514,7 +1514,7 @@ void ESPAudioStack::apply_output_gain_stage_(AudioTaskCtx &ctx) {
   }
   const float in_db = 10.0f * log10f(sum_sq / static_cast<float>(n) / (32768.0f * 32768.0f) + 1e-12f);
 
-  float gain_db = max_db;
+  float gain_db = fixed_db;
   if (agc) {
     // Speaker reference active (far end of a call, our own replies or music): hold
 #ifdef USE_AUDIO_PROCESSOR
@@ -1528,8 +1528,10 @@ void ESPAudioStack::apply_output_gain_stage_(AudioTaskCtx &ctx) {
       this->agc_noise_db_ = in_db;
     else
       this->agc_noise_db_ += NOISE_RISE_DB_PER_S * dt;
-    if (std::isnan(this->agc_gain_db_))
-      this->agc_gain_db_ = max_db;  // start like the fixed gain
+    const float lo = this->agc_min_gain_db_;
+    const float hi = this->agc_max_gain_db_ > lo ? this->agc_max_gain_db_ : lo;
+    if (std::isnan(this->agc_gain_db_))  // start like the fixed gain
+      this->agc_gain_db_ = fixed_db < lo ? lo : (fixed_db > hi ? hi : fixed_db);
     const bool speech = !far_end && in_db > SPEECH_MIN_DBFS && in_db > this->agc_noise_db_ + SPEECH_ABOVE_NOISE_DB;
     if (speech) {
       // Smoothed speech level (power average, about 0.5 s)
@@ -1541,14 +1543,11 @@ void ESPAudioStack::apply_output_gain_stage_(AudioTaskCtx &ctx) {
         this->agc_speech_db_ = 10.0f * log10f(p + 1e-12f);
       }
       float want = this->agc_target_dbfs_ - this->agc_speech_db_;
-      const float lo = std::min(this->agc_min_gain_db_, max_db);
-      want = want < lo ? lo : (want > max_db ? max_db : want);
+      want = want < lo ? lo : (want > hi ? hi : want);
       const float err = want - this->agc_gain_db_;
       const float step = err > 0 ? std::min(err, UP_DB_PER_S * dt) : std::max(err, -DOWN_DB_PER_S * dt);
       this->agc_gain_db_ += step;
     }
-    if (this->agc_gain_db_ > max_db)
-      this->agc_gain_db_ = max_db;  // the ceiling was lowered
     gain_db = this->agc_gain_db_;
   } else {
     this->agc_gain_db_ = NAN;  // restart from the ceiling when switched on

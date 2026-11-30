@@ -87,7 +87,7 @@ and gain. These are the knobs users most often need when building a new target:
 | `use_tdm_reference` / `tdm_*` | Use ES7210 TDM mic/ref/tx slots. |
 | `input_gain` | Board-level pre-processor gain staging. |
 | `mic_gain` number | User-facing post-processor mic trim, `-20..30 dB`. |
-| `output_mic_gain` number | Optional own gain for the processor's main output (calls, USB), `0..42 dB` (default range `18..36`, `33`); the separated raw streams keep `mic_gain`. A fixed gain, or with the `output_agc` switch on the ceiling of a slow speech leveller: aims at `agc_target_level` (`-14 dBFS`), never below `agc_min_gain` (`12 dB`), rises 3 dB/s, falls 10 dB/s, holds in pauses and while the speaker reference is active, peaks limited at -1 dBFS. |
+| `output_mic_gain` number | Optional own gain for the processor's main output (calls, USB), `0..42 dB` (default range `18..36`, `33`); the separated raw streams keep `mic_gain`. A fixed gain, or with the `output_agc` switch on a slow speech leveller over its own range `agc_min_gain`..`agc_max_gain` (`18..36 dB`, starting from the number's value): aims at `agc_target_level` (`-14 dBFS`), rises 3 dB/s, falls 10 dB/s, holds in pauses and while the speaker reference is active, peaks limited at -1 dBFS. |
 | `output_agc` switch / `output_gain_applied` sensor | The leveller on/off (default off), and the gain it applies in whole dB (2 s, on change). |
 | `master_volume_min_db` | Tune perceived loudness curve while keeping 0% as hard mute. |
 | `buffers_in_psram` / `aec_ref_ring_in_psram` / `audio_task_stack_in_psram` | Save internal RAM on large full profiles. |
