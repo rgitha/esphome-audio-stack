@@ -89,6 +89,7 @@ and gain. These are the knobs users most often need when building a new target:
 | `mic_gain` number | User-facing post-processor mic trim, `-20..30 dB`. |
 | `output_mic_gain` number | Optional own gain for the processor's main output (calls, USB), `0..42 dB` (default range `18..36`, `33`); the separated raw streams keep `mic_gain`. A fixed gain, or with the `output_agc` switch on a slow speech leveller over its own range `agc_min_gain`..`agc_max_gain` (`18..36 dB`, starting from the number's value): aims at `agc_target_level` (`-14 dBFS`), rises 3 dB/s, falls 10 dB/s, holds in pauses and while the speaker reference is active, peaks limited at -1 dBFS. |
 | `output_agc` switch / `output_gain_applied` sensor | The leveller on/off (default off), and the gain it applies in whole dB (2 s, on change). |
+| `output_noise_suppression` select | Noise suppression on the main output before its gain stage: `Off` (default), `Mild`, `Medium`, `Aggressive` (ESP-SR's WebRTC suppressor, 16 kHz, 10 ms blocks; 10 ms extra delay while on). Logs the RAM it takes when started. |
 | `master_volume_min_db` | Tune perceived loudness curve while keeping 0% as hard mute. |
 | `buffers_in_psram` / `aec_ref_ring_in_psram` / `audio_task_stack_in_psram` | Save internal RAM on large full profiles. |
 | `audio_effects.*` | Expose official `esp_ae_rate_cvt` complexity/performance policy. |

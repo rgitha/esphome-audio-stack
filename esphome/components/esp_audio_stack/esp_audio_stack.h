@@ -327,6 +327,11 @@ class ESPAudioStack final : public Component {
   void set_output_agc_target_dbfs(float db) { this->agc_target_dbfs_ = db; }
   void set_output_agc_min_gain_db(float db) { this->agc_min_gain_db_ = db; }
   void set_output_agc_max_gain_db(float db) { this->agc_max_gain_db_ = db; }
+  // Noise suppression on the main output, before the gain stage (WebRTC "pro" from
+  // ESP-SR, 10 ms blocks, 16 kHz): -1 off, 0 mild, 1 medium, 2 aggressive. Adds 10 ms of
+  // delay while on.
+  void set_output_ns_mode(int mode) { this->output_ns_mode_.store(mode, std::memory_order_relaxed); }
+  int get_output_ns_mode() const { return this->output_ns_mode_.load(std::memory_order_relaxed); }
   // Gain applied to the main output in dB (NAN before the first frame)
   float get_output_gain_applied_db() const { return this->output_gain_applied_db_.load(std::memory_order_relaxed); }
 
@@ -985,6 +990,17 @@ class ESPAudioStack final : public Component {
   float agc_applied_lin_{1.0f};     // linear gain at the end of the last frame (ramp start)
   uint32_t agc_far_end_until_ms_{0};
   void apply_output_gain_stage_(AudioTaskCtx &ctx);
+  // Noise suppression state (audio task only)
+  std::atomic<int> output_ns_mode_{-1};
+  int ns_active_mode_{-1};
+  void *ns_handle_{nullptr};
+  int16_t *ns_fifo_{nullptr};       // processed samples waiting for output (10 ms delay)
+  size_t ns_fifo_cap_{0};
+  size_t ns_fifo_len_{0};
+  int16_t ns_block_in_[160]{};
+  int16_t ns_block_out_[160]{};
+  size_t ns_block_fill_{0};
+  void apply_output_ns_(int16_t *buf, size_t n);
   std::atomic<float> input_gain_{1.0f};           // Public/debug value before the processor.
   std::atomic<int32_t> input_gain_q31_{INT32_MAX};
   std::atomic<float> input_gain_boost_{1.0f};

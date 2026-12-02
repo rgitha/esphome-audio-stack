@@ -24,6 +24,11 @@
 #include <cstring>
 #include <limits>
 
+#if __has_include(<esp_ns.h>)
+#include <esp_ns.h>
+#define ESP_AUDIO_STACK_HAS_NS 1
+#endif
+
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -1483,6 +1488,79 @@ void ESPAudioStack::apply_post_processor_gain_(AudioTaskCtx &ctx) {
 // Main output gain stage: fixed gain, or a slow speech leveller (AGC) over its own range
 // (agc_min .. agc_max), starting from the fixed value. Per frame (about 10-32 ms): one pass for level and peak, one
 // for the gain; no buffers.
+// Noise suppression on the main output (ESP-SR's WebRTC "pro" suppressor). It works on
+// 10 ms blocks, the main output comes in other frame sizes: the output is delayed by
+// one block (10 ms) through a small FIFO. Started, restarted (level change) and stopped
+// here, in the audio task.
+void ESPAudioStack::apply_output_ns_(int16_t *buf, size_t n) {
+#ifdef ESP_AUDIO_STACK_HAS_NS
+  static constexpr size_t BLOCK = 160;  // 10 ms at 16 kHz
+  const int mode = this->output_ns_mode_.load(std::memory_order_relaxed);
+  const uint32_t rate = this->get_output_sample_rate();
+  if (mode != this->ns_active_mode_ || (this->ns_handle_ != nullptr && rate != 16000)) {
+    if (this->ns_handle_ != nullptr) {
+      ns_destroy(this->ns_handle_);
+      this->ns_handle_ = nullptr;
+    }
+    if (this->ns_fifo_ != nullptr) {
+      heap_caps_free(this->ns_fifo_);
+      this->ns_fifo_ = nullptr;
+    }
+    this->ns_fifo_cap_ = this->ns_fifo_len_ = this->ns_block_fill_ = 0;
+    this->ns_active_mode_ = mode;
+    if (mode >= 0 && rate == 16000) {
+      const size_t int_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+      const size_t ext_before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+      this->ns_handle_ = ns_pro_create(10, mode, 16000);
+      const size_t int_after = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+      const size_t ext_after = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+      if (this->ns_handle_ == nullptr) {
+        ESP_LOGW(TAG, "Noise suppression: start failed");
+      } else {
+        ESP_LOGI(TAG, "Noise suppression level %d on: internal RAM used %d, PSRAM used %d", mode,
+                 (int) int_before - (int) int_after, (int) ext_before - (int) ext_after);
+      }
+    } else if (mode >= 0) {
+      ESP_LOGW(TAG, "Noise suppression needs 16 kHz (main output is %u Hz): off", (unsigned) rate);
+    } else {
+      ESP_LOGI(TAG, "Noise suppression off");
+    }
+  }
+  if (this->ns_handle_ == nullptr)
+    return;
+  // FIFO: 10 ms of silence up front (the delay), then processed blocks
+  if (this->ns_fifo_cap_ < BLOCK + n + BLOCK) {
+    const size_t cap = BLOCK + n + BLOCK;
+    auto *fifo = static_cast<int16_t *>(heap_caps_malloc(cap * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (fifo == nullptr)
+      return;  // pass through unchanged this frame
+    if (this->ns_fifo_ != nullptr) {
+      memcpy(fifo, this->ns_fifo_, this->ns_fifo_len_ * sizeof(int16_t));
+      heap_caps_free(this->ns_fifo_);
+    } else {
+      memset(fifo, 0, BLOCK * sizeof(int16_t));
+      this->ns_fifo_len_ = BLOCK;
+    }
+    this->ns_fifo_ = fifo;
+    this->ns_fifo_cap_ = cap;
+  }
+  for (size_t i = 0; i < n; i++) {
+    this->ns_block_in_[this->ns_block_fill_++] = buf[i];
+    if (this->ns_block_fill_ == BLOCK) {
+      ns_process(this->ns_handle_, this->ns_block_in_, this->ns_block_out_);
+      memcpy(this->ns_fifo_ + this->ns_fifo_len_, this->ns_block_out_, BLOCK * sizeof(int16_t));
+      this->ns_fifo_len_ += BLOCK;
+      this->ns_block_fill_ = 0;
+    }
+  }
+  // Always at least n samples here: 10 ms up front plus every completed block
+  const size_t take = std::min(n, this->ns_fifo_len_);
+  memcpy(buf, this->ns_fifo_, take * sizeof(int16_t));
+  this->ns_fifo_len_ -= take;
+  memmove(this->ns_fifo_, this->ns_fifo_ + take, this->ns_fifo_len_ * sizeof(int16_t));
+#endif
+}
+
 void ESPAudioStack::apply_output_gain_stage_(AudioTaskCtx &ctx) {
   static constexpr float LIMIT = 0.891f * 32767.0f;  // peaks at most -1 dBFS
   static constexpr float UP_DB_PER_S = 3.0f;          // quiet talk lifted within seconds
@@ -1497,6 +1575,7 @@ void ESPAudioStack::apply_output_gain_stage_(AudioTaskCtx &ctx) {
   const size_t n = ctx.current_output_frame_size;
   if (buf == nullptr || n == 0)
     return;
+  this->apply_output_ns_(buf, n);  // noise suppression first: the AGC measures clean speech
   const float fixed_db = this->output_gain_max_db_.load(std::memory_order_relaxed);
   const bool agc = this->output_agc_.load(std::memory_order_relaxed);
   const uint32_t rate = this->get_output_sample_rate();
