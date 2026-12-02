@@ -515,7 +515,7 @@ void ESPAudioStack::loop() {
 #ifdef USE_ESP_AUDIO_STACK_HARDWARE_GAIN_CONTROL
   if (this->hardware_gain_result_pending_.exchange(false, std::memory_order_acq_rel)) {
     if (this->hardware_gain_failed_[0].load() || this->hardware_gain_failed_[1].load())
-      this->status_momentary_warning("codec_gain", 2000);
+      this->status_momentary_warning(2000);
     this->hardware_gain_callback_.call();
   }
 #endif

@@ -94,7 +94,7 @@ void ESPAudioStackMicrophone::on_audio_data_(const uint8_t *data, size_t len) {
   std::memcpy(this->audio_buffer_.data(), data, len);
   // The official Microphone wrapper owns mute delivery. Never temporarily
   // change its public state: a callback or main-loop unmute must remain valid.
-  this->data_callbacks_.call(this->audio_buffer_);
+  this->publish_audio_(std::span<uint8_t>(this->audio_buffer_), this->audio_stream_info_);
 }
 
 void ESPAudioStackMicrophone::loop() {

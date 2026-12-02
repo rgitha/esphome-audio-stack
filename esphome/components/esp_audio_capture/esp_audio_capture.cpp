@@ -36,7 +36,7 @@ bool ESPAudioCapture::start() {
   if (this->is_failed() || this->worker_handle_ != nullptr || this->microphone_->get_mute_state()) return false;
   this->queue_ = esp_audio_stack::create_nosplit_prefer_psram(this->buffer_size_, "pcm_capture");
   if (!this->queue_) {
-    this->status_momentary_warning("capture_memory", 5000);
+    this->status_momentary_warning(5000);
     return false;
   }
   this->positions_.fill(0);
@@ -54,7 +54,7 @@ bool ESPAudioCapture::start() {
   if (xTaskCreate(&ESPAudioCapture::worker_entry_, "pcm_capture", 4096, this, 2, &this->worker_handle_) != pdPASS) {
     this->worker_handle_ = nullptr;
     this->queue_.reset();
-    this->status_momentary_warning("capture_task", 5000);
+    this->status_momentary_warning(5000);
     return false;
   }
   this->enable_loop();
@@ -113,7 +113,7 @@ void ESPAudioCapture::loop() {
     // The facade's void start() cannot acknowledge admission at its listener
     // limit. Own an explicit token on the existing audio-owner registry instead.
     if (!this->parent_->register_mic_consumer(this)) {
-      this->status_momentary_warning("capture_consumer", 5000);
+      this->status_momentary_warning(5000);
       this->stop();
       return;
     }

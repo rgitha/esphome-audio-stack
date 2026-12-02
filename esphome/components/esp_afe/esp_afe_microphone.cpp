@@ -83,7 +83,7 @@ void EspAfeRawMicrophone::on_tap_(const EspAfe::ResultTap &tap) {
     const float v = static_cast<float>(in[i * ch]) * gain;
     out[i] = static_cast<int16_t>(std::clamp(std::lrintf(v), -32768L, 32767L));
   }
-  this->data_callbacks_.call(this->buffer_);
+  this->publish_audio_(std::span<uint8_t>(this->buffer_), this->audio_stream_info_);
 }
 
 }  // namespace esphome::esp_afe
