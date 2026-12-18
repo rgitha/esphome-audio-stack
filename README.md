@@ -1,5 +1,7 @@
 # ESPHome Audio Stack
 
+> **Fork note:** this fork of [n-IA-hane/esphome-audio-stack](https://github.com/n-IA-hane/esphome-audio-stack) is used by [esphome-waveshare-s3-audio-va](https://github.com/rgitha/esphome-waveshare-s3-audio-va). Branch rgitha-prod adds ESPHome 2026.11 support, Espressif's GMF AI Audio from the component registry, an output gain stage with its own AGC and noise suppression, an output boost and microphones for the two separated streams. The original is [n-IA-hane/esphome-audio-stack](https://github.com/n-IA-hane/esphome-audio-stack).
+
 *Developed and maintained by n-IA-hane, with community contributions and support. [❤️ Sponsor the project](https://github.com/sponsors/n-IA-hane)*
 
 [Stable release 2026.11.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.11.0) uses the coordinated `main` sources.
