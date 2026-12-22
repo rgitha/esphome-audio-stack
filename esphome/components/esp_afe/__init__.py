@@ -305,16 +305,17 @@ async def to_code(config):
     if source := config.get(CONF_GMF_SOURCE):
         add_idf_component(name="espressif/gmf_ai_audio", path=source)
     else:
-        # Espressif's published GMF AI Audio 1.1.2 (ESP Component Registry):
-        # requires ESP-SR 2.6.*, which made the n-IA-hane/esp-gmf fork
-        # unnecessary; the AFE manager API used here is unchanged.
-        add_idf_component(name="espressif/gmf_ai_audio", ref="1.1.2")
-    add_idf_component(name="espressif/esp-sr", ref="2.6.0")
+        # Espressif's published GMF AI Audio 1.2.0 (ESP Component Registry, with
+        # gmf_core 1.2): requires ESP-SR 2.6.*; the AFE manager API used here is
+        # unchanged (setting a callback to NULL now waits for one in flight).
+        add_idf_component(name="espressif/gmf_ai_audio", ref="1.2.0")
+    # ESP-SR 2.6.2 pins esp-dl 3.3.13 itself (GMF AI Audio 1.2.0 accepts ESP-SR 2.6.* only)
+    add_idf_component(name="espressif/esp-sr", ref="2.6.2")
     add_idf_component(
         name="esp_sr_model_selection",
         path=str(Path(__file__).parent / "idf_components" / "esp_sr_model_selection"),
     )
-    # ESP-IDF 6 / GCC 15: esp-dl 3.3.15 misses <stdint.h> (see the component's CMakeLists)
+    # ESP-IDF 6 / GCC 15: esp-dl 3.3.13 misses <stdint.h>; dl_fft 0.8.0 table fix (see its CMakeLists)
     add_idf_component(
         name="esp_dl_compat",
         path=str(Path(__file__).parent / "idf_components" / "esp_dl_compat"),
