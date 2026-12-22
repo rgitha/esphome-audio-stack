@@ -846,7 +846,7 @@ bool ESPAudioStack::prepare_i2s_channels_() {
 #endif
 
   i2s_chan_config_t chan_cfg =
-      I2S_CHANNEL_DEFAULT_CONFIG(static_cast<i2s_port_t>(dual_bus ? tx_i2s_num : this->i2s_num_),
+      I2S_CHANNEL_DEFAULT_CONFIG(static_cast<decltype(i2s_chan_config_t{}.id)>(dual_bus ? tx_i2s_num : this->i2s_num_),
                                  this->i2s_mode_secondary_ ? static_cast<i2s_role_t>(1) : I2S_ROLE_MASTER);
   chan_cfg.dma_desc_num = dma_desc_num;
   chan_cfg.dma_frame_num = dma_frame_num;
@@ -863,7 +863,7 @@ bool ESPAudioStack::prepare_i2s_channels_() {
   const uint32_t tx_dma_desc_num = this->dma_desc_num_configured_ ? this->dma_desc_num_ : 2U;
   esp_err_t err = ESP_OK;
   if (need_tx) {
-    chan_cfg.id = static_cast<i2s_port_t>(tx_i2s_num);
+    chan_cfg.id = static_cast<decltype(chan_cfg.id)>(tx_i2s_num);
     chan_cfg.dma_desc_num = tx_dma_desc_num;
     err = i2s_new_channel(&chan_cfg, &this->tx_handle_, nullptr);
     if (err != ESP_OK) {
@@ -872,7 +872,7 @@ bool ESPAudioStack::prepare_i2s_channels_() {
     }
   }
   if (need_rx) {
-    chan_cfg.id = static_cast<i2s_port_t>(rx_i2s_num);
+    chan_cfg.id = static_cast<decltype(chan_cfg.id)>(rx_i2s_num);
     chan_cfg.dma_desc_num = dma_desc_num;
     err = i2s_new_channel(&chan_cfg, nullptr, &this->rx_handle_);
     if (err != ESP_OK) {

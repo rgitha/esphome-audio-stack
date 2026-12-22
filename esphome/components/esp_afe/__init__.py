@@ -314,6 +314,11 @@ async def to_code(config):
         name="esp_sr_model_selection",
         path=str(Path(__file__).parent / "idf_components" / "esp_sr_model_selection"),
     )
+    # ESP-IDF 6 / GCC 15: esp-dl 3.3.15 misses <stdint.h> (see the component's CMakeLists)
+    add_idf_component(
+        name="esp_dl_compat",
+        path=str(Path(__file__).parent / "idf_components" / "esp_dl_compat"),
+    )
 
 
 @automation.register_action(
